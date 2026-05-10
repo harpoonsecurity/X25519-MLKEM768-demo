@@ -1,0 +1,1449 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>X25519 + ML-KEM-768, in handshake — the q is silent</title>
+<meta name="description" content="An interactive walkthrough of the hybrid TLS 1.3 key exchange the internet is converging on. See classical X25519 and post-quantum ML-KEM-768 run side by side and combine through HKDF into a single shared key.">
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300;0,9..144,400;0,9..144,600;0,9..144,800;1,9..144,400&family=JetBrains+Mono:wght@300;400;500;700&display=swap" rel="stylesheet">
+
+<style>
+  :root {
+    --ink:           #0d0d0e;
+    --paper:         #f1ece2;
+    --paper-soft:    #e8e1d3;
+    --paper-deep:    #ddd4be;
+    --rule:          #2a2a2c;
+    --accent:        #d2492a;
+    --accent-deep:   #a0341d;
+    --muted:         #6b6760;
+    --good:          #5a8a55;
+    --highlight:     #f7d8a5;
+    --classical:     #b85e3a;
+    --pq:            #7e6dc9;
+    --hybrid:        #4f7a8a;
+    --client:        #b85e3a;
+    --server:        #4f7a8a;
+    --wire:          #6d4f8a;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scroll-behavior: smooth; scroll-padding-top: 80px; }
+  body {
+    background: var(--paper); color: var(--ink);
+    font-family: 'Fraunces', Georgia, serif;
+    font-weight: 400; line-height: 1.6;
+    overflow-x: hidden;
+    background-image:
+      radial-gradient(circle at 25% 15%, rgba(13,13,14,0.025) 1px, transparent 1.5px),
+      radial-gradient(circle at 75% 80%, rgba(13,13,14,0.02) 1px, transparent 1.5px),
+      radial-gradient(circle at 50% 50%, rgba(13,13,14,0.015) 1px, transparent 1.5px);
+    background-size: 23px 23px, 31px 31px, 17px 17px;
+  }
+  .mono { font-family: 'JetBrains Mono', monospace; }
+  a { color: var(--accent); text-decoration: none; border-bottom: 1px solid currentColor; padding-bottom: 1px; }
+  a:hover { color: var(--accent-deep); }
+  sup { font-size: 0.7em; }
+  sub { font-size: 0.7em; }
+
+  /* NAV */
+  nav {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 100;
+    padding: 18px 48px;
+    background: rgba(241,236,226,0.94);
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--rule);
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  nav .brand { font-family: 'JetBrains Mono', monospace; font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 500; }
+  nav .brand a { color: var(--ink); border: 0; }
+  nav .brand .silent { text-decoration: line-through; text-decoration-thickness: 1.5px; color: var(--muted); }
+  nav ul { list-style: none; display: flex; gap: 28px; }
+  nav ul a { font-family: 'JetBrains Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: var(--ink); border: 0; text-transform: uppercase; }
+  nav ul a:hover { color: var(--accent); }
+  @media (max-width: 720px) { nav { padding: 14px 20px; } nav ul { display: none; } }
+
+  /* HERO */
+  main { padding-top: 80px; max-width: 1320px; margin: 0 auto; }
+  header.hero { padding: 60px 48px 40px; border-bottom: 1px solid var(--rule); }
+  @media (max-width: 720px) { header.hero { padding: 40px 24px 28px; } }
+  .hero-meta {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px; color: var(--muted);
+    letter-spacing: 0.1em; text-transform: uppercase;
+    margin-bottom: 24px;
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  }
+  .hero-meta .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--hybrid); box-shadow: 0 0 0 4px rgba(79,122,138,0.25); }
+  header.hero h1 {
+    font-family: 'Fraunces', serif;
+    font-weight: 300; font-size: clamp(40px, 7vw, 84px);
+    line-height: 1.0; letter-spacing: -0.03em; margin-bottom: 18px;
+  }
+  header.hero h1 em { font-style: italic; color: var(--pq); font-weight: 400; }
+  header.hero h1 .plus { font-style: italic; font-weight: 300; color: var(--muted); }
+  header.hero h1 .classical { font-style: italic; color: var(--classical); font-weight: 400; }
+  header.hero p.lede {
+    font-size: clamp(17px, 1.5vw, 20px);
+    line-height: 1.55;
+    max-width: 720px;
+  }
+
+  /* SECTIONS */
+  section { padding: 60px 48px; }
+  @media (max-width: 720px) { section { padding: 40px 24px; } }
+  .section-head {
+    display: flex; align-items: baseline; gap: 24px;
+    margin-bottom: 36px;
+    border-bottom: 1px solid var(--ink); padding-bottom: 14px;
+  }
+  .section-num { font-family: 'JetBrains Mono', monospace; font-size: 11px; letter-spacing: 0.2em; color: var(--muted); }
+  .section-title {
+    font-family: 'Fraunces', serif; font-weight: 400; font-style: italic;
+    font-size: clamp(28px, 4vw, 40px);
+    letter-spacing: -0.02em; flex: 1;
+  }
+  .section-tag {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px; letter-spacing: 0.18em; text-transform: uppercase;
+    color: var(--paper); padding: 5px 11px;
+  }
+  .section-tag.hybrid { background: var(--hybrid); }
+  .section-tag.kdf { background: var(--accent-deep); }
+
+  /* PRIMER */
+  .primer-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 32px; margin-bottom: 24px;
+  }
+  @media (max-width: 760px) { .primer-grid { grid-template-columns: 1fr; } }
+  .primer-card {
+    border: 1px solid var(--ink);
+    background: var(--paper-soft);
+    padding: 28px;
+  }
+  .primer-card.dark { background: var(--ink); color: var(--paper); }
+  .primer-card.classical { border-left: 6px solid var(--classical); }
+  .primer-card.pq { border-left: 6px solid var(--pq); }
+  .primer-card .label { font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--muted); margin-bottom: 12px; }
+  .primer-card.dark .label { color: rgba(241,236,226,0.55); }
+  .primer-card h3 { font-family: 'Fraunces', serif; font-weight: 400; font-style: italic; font-size: 26px; margin-bottom: 14px; }
+  .primer-card h3 em { color: var(--accent); font-style: italic; }
+  .primer-card p { line-height: 1.65; margin-bottom: 12px; font-size: 15.5px; }
+  .primer-card p:last-child { margin-bottom: 0; }
+  .primer-card .stat-row {
+    display: flex; justify-content: space-between;
+    padding: 5px 0;
+    border-bottom: 1px dashed var(--rule);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12px;
+  }
+  .primer-card .stat-row:last-child { border-bottom: none; }
+  .primer-card .stat-row .key { color: var(--muted); }
+  .primer-card .stat-row .val { font-weight: 500; }
+
+  .primer-essay {
+    margin-top: 28px;
+    padding: 28px;
+    background: var(--paper);
+    border: 1px solid var(--rule);
+  }
+  .primer-essay p { font-size: 16px; line-height: 1.7; margin-bottom: 14px; }
+  .primer-essay p:last-child { margin-bottom: 0; }
+  .primer-essay em.highlight {
+    font-style: normal;
+    background: var(--highlight);
+    padding: 0 3px;
+  }
+
+  /* HANDSHAKE PROTOCOL DIAGRAM */
+  .protocol-card {
+    border: 1px solid var(--ink);
+    background: var(--paper-soft);
+    padding: 22px;
+    margin-bottom: 24px;
+  }
+
+  .step-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 14px 22px;
+    border: 1px solid var(--ink);
+    background: var(--ink);
+    color: var(--paper);
+    margin-bottom: 22px;
+  }
+  .step-bar .sb-counter {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px; letter-spacing: 0.15em; text-transform: uppercase;
+    color: rgba(241,236,226,0.65);
+  }
+  .step-bar .sb-title {
+    font-family: 'Fraunces', serif;
+    font-style: italic;
+    font-size: 22px;
+    color: var(--paper);
+    text-align: right;
+  }
+
+  .protocol-grid {
+    display: grid;
+    grid-template-columns: 1fr minmax(220px, 1fr) 1fr;
+    gap: 14px;
+    align-items: stretch;
+  }
+  @media (max-width: 980px) {
+    .protocol-grid { grid-template-columns: 1fr; }
+  }
+
+  .party-card {
+    border: 1px solid var(--rule);
+    background: var(--paper);
+    padding: 16px 18px;
+    transition: all 0.25s;
+    display: flex; flex-direction: column;
+  }
+  .party-card.client { border-left: 4px solid var(--client); }
+  .party-card.server { border-left: 4px solid var(--server); }
+  .party-card.active {
+    background: var(--paper-soft);
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+  .party-card .pc-who {
+    font-family: 'Fraunces', serif;
+    font-weight: 400; font-style: italic;
+    font-size: 22px;
+    margin-bottom: 4px;
+  }
+  .party-card.client .pc-who { color: var(--client); }
+  .party-card.server .pc-who { color: var(--server); }
+  .party-card .pc-tag {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px; letter-spacing: 0.15em; text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 14px;
+  }
+
+  .pc-line {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12px;
+    line-height: 1.55;
+    padding: 6px 0;
+    border-bottom: 1px dashed rgba(13,13,14,0.1);
+    word-break: break-word;
+  }
+  .pc-line:last-child { border-bottom: none; }
+  .pc-line.fresh { background: var(--highlight); padding: 6px 8px; border-radius: 2px; border-bottom: none; margin: 4px 0; }
+  .pc-line .pcl { font-size: 9px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); display: block; margin-bottom: 2px; }
+  .pc-line.private .pcl { color: var(--accent-deep); }
+  .pc-line.shared .pcl { color: var(--good); }
+
+  .wire-card {
+    border: 2px dashed var(--ink);
+    background: var(--paper);
+    padding: 16px 18px;
+    display: flex; flex-direction: column;
+    position: relative;
+  }
+  .wire-card .wc-title {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px; letter-spacing: 0.18em; text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 12px;
+    text-align: center;
+  }
+  .wire-card .wc-empty {
+    color: var(--muted);
+    font-style: italic;
+    text-align: center;
+    margin-top: 30px;
+    font-family: 'Fraunces', serif;
+    font-size: 14px;
+  }
+  .wire-card .wc-msg {
+    border: 1px solid var(--rule);
+    background: var(--paper-deep);
+    padding: 8px 10px;
+    margin-bottom: 10px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    line-height: 1.5;
+  }
+  .wire-card .wc-msg.fresh {
+    background: var(--highlight);
+    border-color: var(--accent);
+  }
+  .wire-card .wc-msg .arrow {
+    font-size: 18px;
+    color: var(--wire);
+    font-weight: 500;
+  }
+  .wire-card .wc-msg .arrow.c2s::before { content: '→ to server'; font-family: 'JetBrains Mono', monospace; font-size: 9px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--client); }
+  .wire-card .wc-msg .arrow.s2c::before { content: '← to client'; font-family: 'JetBrains Mono', monospace; font-size: 9px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--server); }
+  .wire-card .wc-msg .wmlbl {
+    display: block;
+    font-size: 9px; letter-spacing: 0.16em; text-transform: uppercase;
+    color: var(--muted);
+    margin-top: 4px;
+  }
+  .wire-card .wc-msg.c2s { border-left: 3px solid var(--client); }
+  .wire-card .wc-msg.s2c { border-left: 3px solid var(--server); }
+
+  /* CONTROLS */
+  .step-controls {
+    display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+    padding: 14px 18px;
+    border: 1px solid var(--ink);
+    background: var(--paper-soft);
+    margin-top: 22px;
+  }
+  .step-controls button {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase;
+    padding: 9px 16px;
+    border: 1px solid var(--ink);
+    background: var(--paper);
+    color: var(--ink);
+    cursor: pointer;
+  }
+  .step-controls button:hover:not(:disabled) { background: var(--ink); color: var(--paper); }
+  .step-controls button:disabled { opacity: 0.4; cursor: not-allowed; }
+  .step-controls button.primary {
+    background: var(--accent); color: var(--paper); border-color: var(--accent);
+  }
+  .step-controls button.primary:hover:not(:disabled) {
+    background: var(--accent-deep); border-color: var(--accent-deep);
+  }
+  .step-controls .step-counter {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px; letter-spacing: 0.12em;
+    color: var(--muted);
+    margin-left: auto;
+  }
+
+  /* NOTE */
+  .note {
+    border: 1px solid var(--ink);
+    background: var(--paper);
+    padding: 24px 28px;
+    margin-top: 22px;
+  }
+  .note .note-label {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px; letter-spacing: 0.2em; text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 8px;
+  }
+  .note h3 {
+    font-family: 'Fraunces', serif;
+    font-weight: 400; font-style: italic;
+    font-size: 24px;
+    margin-bottom: 14px;
+  }
+  .note p { font-size: 15.5px; line-height: 1.65; margin-bottom: 12px; }
+  .note p:last-child { margin-bottom: 0; }
+  .note code {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 13px;
+    background: var(--paper-deep);
+    padding: 1px 5px;
+    border-radius: 2px;
+  }
+  .note em.h { font-style: normal; background: var(--highlight); padding: 0 3px; }
+
+  /* HKDF PLAYGROUND */
+  .hkdf-card {
+    border: 1px solid var(--ink);
+    background: var(--paper-soft);
+    padding: 24px;
+    margin-bottom: 24px;
+  }
+  .hkdf-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 20px;
+  }
+  @media (max-width: 760px) { .hkdf-grid { grid-template-columns: 1fr; } }
+  .hkdf-field { display: flex; flex-direction: column; gap: 6px; }
+  .hkdf-field label {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px; letter-spacing: 0.18em; text-transform: uppercase;
+    color: var(--muted);
+  }
+  .hkdf-field input, .hkdf-field textarea {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 13px;
+    background: var(--paper);
+    border: 1px solid var(--rule);
+    color: var(--ink);
+    padding: 10px 12px;
+    resize: vertical;
+  }
+  .hkdf-field input:focus, .hkdf-field textarea:focus { outline: none; border-color: var(--accent); }
+  .hkdf-actions {
+    margin-top: 18px;
+    display: flex; gap: 10px; flex-wrap: wrap;
+  }
+  .hkdf-actions button {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase;
+    padding: 10px 18px;
+    border: 1px solid var(--ink);
+    background: var(--paper);
+    color: var(--ink);
+    cursor: pointer;
+  }
+  .hkdf-actions button:hover:not(:disabled) { background: var(--ink); color: var(--paper); }
+  .hkdf-actions button.primary {
+    background: var(--accent); color: var(--paper); border-color: var(--accent);
+  }
+  .hkdf-actions button.primary:hover:not(:disabled) {
+    background: var(--accent-deep); border-color: var(--accent-deep);
+  }
+  .hkdf-output {
+    margin-top: 22px;
+    border: 2px solid var(--ink);
+    background: var(--ink);
+    color: var(--paper);
+    padding: 16px 20px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 13px;
+    word-break: break-all;
+    line-height: 1.6;
+  }
+  .hkdf-output .hk-label {
+    font-size: 9px; letter-spacing: 0.18em; text-transform: uppercase;
+    color: var(--accent); margin-bottom: 6px;
+  }
+
+  /* WIRE FORMAT TABLE */
+  .wire-format {
+    border: 1px solid var(--ink);
+    background: var(--paper);
+    padding: 0;
+    margin-bottom: 24px;
+    overflow-x: auto;
+  }
+  .wire-format-title {
+    background: var(--ink); color: var(--paper);
+    padding: 12px 18px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px; letter-spacing: 0.15em; text-transform: uppercase;
+  }
+  .wire-format table {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12px;
+  }
+  .wire-format th, .wire-format td {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--rule);
+    text-align: left;
+  }
+  .wire-format th {
+    background: var(--paper-soft);
+    font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase;
+    color: var(--muted);
+  }
+  .wire-format tr:last-child td { border-bottom: none; }
+  .wire-format td.size { text-align: right; color: var(--accent-deep); font-weight: 500; }
+
+  /* TIMELINE / DEPLOYMENT */
+  .timeline-card {
+    border: 1px solid var(--ink);
+    background: var(--paper);
+    padding: 22px 26px;
+    margin-bottom: 24px;
+  }
+  .timeline-card .tc-label {
+    font-family: 'JetBrains Mono', monospace; font-size: 10px;
+    letter-spacing: 0.2em; text-transform: uppercase;
+    color: var(--muted); margin-bottom: 16px;
+  }
+  .timeline-card .tc-row {
+    display: flex; gap: 16px; padding: 10px 0;
+    border-bottom: 1px dashed var(--rule);
+    font-family: 'JetBrains Mono', monospace; font-size: 13px;
+  }
+  .timeline-card .tc-row:last-child { border-bottom: none; }
+  .timeline-card .tc-year {
+    flex: 0 0 70px;
+    color: var(--hybrid); font-weight: 500;
+  }
+  .timeline-card .tc-event { flex: 1; line-height: 1.55; }
+
+  /* About */
+  .about-grid { display: grid; grid-template-columns: 1fr 1.4fr; gap: 60px; align-items: start; }
+  @media (max-width: 980px) { .about-grid { grid-template-columns: 1fr; gap: 32px; } }
+  .about-grid .quote { font-family: 'Fraunces', serif; font-style: italic; font-weight: 300; font-size: clamp(22px, 2.6vw, 32px); line-height: 1.3; }
+  .about-grid .quote .accent { color: var(--hybrid); }
+  .about-grid .body p { font-size: 16px; line-height: 1.7; margin-bottom: 14px; }
+  .about-grid .body p:last-child { margin-bottom: 0; }
+
+  /* Footer */
+  footer {
+    padding: 40px 48px 60px;
+    border-top: 1px solid var(--rule);
+    margin-top: 60px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px; letter-spacing: 0.08em;
+    color: var(--muted);
+    display: flex; justify-content: space-between; flex-wrap: wrap; gap: 16px;
+  }
+  footer a { color: var(--ink); border-bottom-color: var(--rule); }
+  footer a:hover { color: var(--accent); border-color: var(--accent); }
+
+  .err {
+    background: var(--accent-deep); color: var(--paper);
+    padding: 8px 12px; font-family: 'JetBrains Mono', monospace; font-size: 12px;
+    margin-bottom: 16px; display: none;
+  }
+  .err.shown { display: block; }
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="brand">
+    <a href="/">the q is <span class="silent">silent</span></a>
+  </div>
+  <ul>
+    <li><a href="/#about">About</a></li>
+    <li><a href="/#apps">Apps</a></li>
+    <li><a href="/guides/">Guides</a></li>
+    <li><a href="/#contact">Contact</a></li>
+  </ul>
+</nav>
+
+<main>
+
+  <header class="hero">
+    <div class="hero-meta">
+      <span class="dot"></span>
+      <span>v0.1 — interactive · hybrid TLS handshake · X25519MLKEM768 codepoint 0x11ec</span>
+    </div>
+    <h1><span class="classical">X25519</span> <span class="plus">+</span> <em>ML-KEM-768</em>, in handshake</h1>
+    <p class="lede">
+      Two key exchanges, run in parallel, mixed into one shared key.
+      Classical X25519 protects you against everything that's not a quantum
+      computer; ML-KEM-768 protects you against quantum computers but
+      hasn't been deployed long enough to be fully trusted on its own.
+      So we run both. Walk through the six-message handshake, see what's on
+      the wire, and watch HKDF combine the two secrets into one.
+    </p>
+  </header>
+
+  <!-- ============ /01 WHY HYBRID ============ -->
+  <section>
+    <div class="section-head">
+      <span class="section-num">/01</span>
+      <h2 class="section-title">why hybrid?</h2>
+      <span class="section-tag hybrid">defense-in-depth</span>
+    </div>
+
+    <div class="primer-grid">
+      <div class="primer-card classical">
+        <div class="label">// the classical risk</div>
+        <h3>Recorded today, decrypted later</h3>
+        <p>
+          A passive eavesdropper can record encrypted traffic now and store
+          it. If a sufficiently large quantum computer arrives in 2035, the
+          recording can be decrypted retroactively — every X25519 handshake
+          ever performed is a vulnerable past secret.
+        </p>
+        <p>
+          For data that needs to stay confidential for more than a few years
+          — health records, classified material, financial fraud history —
+          this is a present-day attack, not a future one. The mitigation has
+          to be deployed <em>now</em>, even though the quantum computer doesn't
+          exist yet.
+        </p>
+      </div>
+      <div class="primer-card pq">
+        <div class="label">// the post-quantum risk</div>
+        <h3>New algorithms haven't been attacked enough</h3>
+        <p>
+          Lattice cryptography is the leading candidate to resist quantum
+          attacks, but it was standardized in 2024 — only a handful of years
+          of public attack research. AES has had 25 years; RSA has had 45.
+          A subtle flaw in ML-KEM that's discovered in 2030 would compromise
+          everyone who deployed it standalone in 2026.
+        </p>
+        <p>
+          Meanwhile, the parameter sizes are tuned aggressively: ML-KEM-512
+          and -768 have failed several
+          <a href="https://kyberslash.cr.yp.to/" target="_blank" rel="noopener">side-channel attacks</a>
+          in implementations. The math holds up; specific code paths haven't.
+        </p>
+      </div>
+    </div>
+
+    <div class="primer-essay">
+      <p>
+        <em class="highlight">Hybrid key exchange is the answer to both risks at once</em>.
+        Run X25519 and ML-KEM-768 simultaneously, derive a single shared key
+        from both via HKDF, and require <em>both</em> to be broken for the
+        session to leak. An attacker needs a flaw in <strong>and</strong> a
+        quantum computer.
+      </p>
+      <p>
+        The cost is small: a slightly larger ClientHello (~1.2 KB extra),
+        a few hundred microseconds of additional CPU per handshake, and a
+        small bandwidth bump. Negligible compared to the asymmetry of the
+        threat.
+      </p>
+      <p>
+        The internet has been quietly converging on this since 2023. Cloudflare
+        offered hybrid first; Chrome shipped it; AWS, Google, and most major
+        CDNs followed. As of 2026, the X25519MLKEM768 codepoint is the most
+        common post-quantum-touched key exchange on the public web.
+      </p>
+    </div>
+  </section>
+
+  <!-- ============ /02 THE TWO HALVES ============ -->
+  <section>
+    <div class="section-head">
+      <span class="section-num">/02</span>
+      <h2 class="section-title">the two halves</h2>
+    </div>
+
+    <div class="primer-grid">
+      <div class="primer-card classical">
+        <div class="label">// classical half</div>
+        <h3>X25519 <em>—</em> ECDH on Curve25519</h3>
+        <p>
+          A specific elliptic curve (Bernstein, 2006) chosen for speed and
+          side-channel safety. Both parties scalar-multiply a shared
+          generator with their private exponent; the resulting points have
+          identical x-coordinates after a final reciprocal exchange.
+        </p>
+        <div class="stat-row"><span class="key">private scalar</span><span class="val">32 B (256 bits)</span></div>
+        <div class="stat-row"><span class="key">public point</span><span class="val">32 B (compressed)</span></div>
+        <div class="stat-row"><span class="key">shared secret</span><span class="val">32 B</span></div>
+        <div class="stat-row"><span class="key">classical security</span><span class="val">~128 bits</span></div>
+        <div class="stat-row"><span class="key">quantum security</span><span class="val"><strong style="color:var(--accent-deep);">~0 bits — Shor</strong></span></div>
+      </div>
+      <div class="primer-card pq">
+        <div class="label">// post-quantum half</div>
+        <h3>ML-KEM-<em>768</em> <em>—</em> module-LWE KEM</h3>
+        <p>
+          NIST FIPS 203, formerly Kyber. The client publishes a public key
+          derived from a noisy lattice point; the server encapsulates a
+          random 32-byte secret into a ciphertext using that public key;
+          the client decapsulates it with their secret matching key.
+        </p>
+        <div class="stat-row"><span class="key">private key</span><span class="val">2400 B</span></div>
+        <div class="stat-row"><span class="key">public key</span><span class="val">1184 B</span></div>
+        <div class="stat-row"><span class="key">ciphertext</span><span class="val">1088 B</span></div>
+        <div class="stat-row"><span class="key">shared secret</span><span class="val">32 B</span></div>
+        <div class="stat-row"><span class="key">claimed PQ security</span><span class="val">192 bits (NIST cat 3)</span></div>
+      </div>
+    </div>
+
+    <div class="primer-essay">
+      <p>
+        These two halves do the same job — produce a 32-byte shared secret
+        between two parties — but through completely different math.
+        The hybrid trick: run them in parallel, then mix the two 32-byte
+        secrets through HKDF-SHA-256 to produce a single 32-byte key for
+        the session.
+      </p>
+    </div>
+  </section>
+
+  <!-- ============ /03 THE HANDSHAKE ============ -->
+  <section>
+    <div class="section-head">
+      <span class="section-num">/03</span>
+      <h2 class="section-title">the handshake, step by step</h2>
+      <span class="section-tag hybrid">interactive · toy parameters</span>
+    </div>
+
+    <div class="primer-essay" style="margin-bottom: 28px;">
+      <p>
+        Below is the X25519MLKEM768 handshake walked through with toy
+        parameters small enough to follow on paper. The classical half
+        uses our toy curve <code>y² = x³ + 2x + 2 (mod 17)</code>, generator
+        <code>G = (5, 1)</code>. The post-quantum half uses a 4-dimensional
+        LWE problem mod 17 — the same Regev scheme as the ML-KEM-DSA app.
+        The structure is identical to the real protocol; only the bytes
+        are smaller.
+      </p>
+    </div>
+
+    <div class="protocol-card">
+      <div class="step-bar">
+        <span class="sb-counter" id="hs-step-counter">Step 0 of 6</span>
+        <span class="sb-title" id="hs-step-title">Idle — press Next to begin</span>
+      </div>
+
+      <div class="protocol-grid">
+        <div class="party-card client" id="client-card">
+          <div class="pc-who">Client</div>
+          <div class="pc-tag">// initiator</div>
+          <div id="client-state"></div>
+        </div>
+        <div class="wire-card" id="wire-card">
+          <div class="wc-title">// the wire</div>
+          <div id="wire-state">
+            <div class="wc-empty">— silence —</div>
+          </div>
+        </div>
+        <div class="party-card server" id="server-card">
+          <div class="pc-who">Server</div>
+          <div class="pc-tag">// responder</div>
+          <div id="server-state"></div>
+        </div>
+      </div>
+
+      <div class="step-controls">
+        <button id="hs-prev">◀ Prev</button>
+        <button id="hs-next" class="primary">Next ▶</button>
+        <button id="hs-end">▶▶ Finish</button>
+        <button id="hs-reset">⟲ Reset</button>
+        <button id="hs-randomize">🎲 Randomize</button>
+        <span class="step-counter" id="hs-counter">step 0 of 6</span>
+      </div>
+    </div>
+
+    <div class="note" id="hs-note">
+      <div class="note-label">// what's happening at this step</div>
+      <h3 id="hs-note-title">The handshake before it starts</h3>
+      <div id="hs-note-body">
+        <p>
+          Both sides have the same public parameters: the elliptic curve
+          equation, the generator G, the LWE modulus and dimension. They
+          haven't exchanged anything yet.
+        </p>
+        <p>
+          Press <strong>Next</strong> to step through the six messages of the
+          handshake. Each step shows what one side has computed and what gets
+          added to the wire. The wire panel always shows what an eavesdropper
+          could observe.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ /04 HKDF ============ -->
+  <section>
+    <div class="section-head">
+      <span class="section-num">/04</span>
+      <h2 class="section-title">HKDF — the combiner</h2>
+      <span class="section-tag kdf">SHA-256</span>
+    </div>
+
+    <div class="primer-essay" style="margin-bottom: 28px;">
+      <p>
+        Both halves of the handshake produce a 32-byte shared secret. To
+        get a single key for AES-GCM, we mix them through
+        <em class="highlight">HKDF-SHA-256</em> (RFC 5869) — the standard
+        key-derivation function used everywhere in TLS 1.3.
+      </p>
+      <p>
+        HKDF has two steps: <strong>extract</strong> (HMAC the input keying
+        material under a salt to get a uniformly-distributed pseudorandom
+        key) and <strong>expand</strong> (use that PRK to produce as many
+        bytes of output as you need, with a context label).
+      </p>
+      <p>
+        The result is computed below using your browser's real Web Crypto
+        implementation — the same SHA-256 + HMAC code that runs your TLS
+        handshakes. The toy hybrid handshake above feeds its outputs in;
+        you can also try your own inputs.
+      </p>
+    </div>
+
+    <div class="hkdf-card">
+      <div class="hkdf-grid">
+        <div class="hkdf-field">
+          <label>IKM — input keying material (hex)</label>
+          <textarea id="hkdf-ikm" rows="3"></textarea>
+        </div>
+        <div class="hkdf-field">
+          <label>salt (UTF-8 string)</label>
+          <input type="text" id="hkdf-salt" value="X25519MLKEM768">
+        </div>
+        <div class="hkdf-field">
+          <label>info / context (UTF-8 string)</label>
+          <input type="text" id="hkdf-info" value="tls13 hybrid_secret">
+        </div>
+        <div class="hkdf-field">
+          <label>output length (bytes)</label>
+          <input type="number" id="hkdf-len" value="32" min="1" max="64">
+        </div>
+      </div>
+
+      <div class="hkdf-actions">
+        <button id="hkdf-load-handshake">Load from handshake above</button>
+        <button id="hkdf-derive" class="primary">Derive key</button>
+      </div>
+
+      <div class="hkdf-output">
+        <div class="hk-label">// derived key</div>
+        <div id="hkdf-out">awaiting derivation</div>
+      </div>
+    </div>
+
+    <div class="note">
+      <div class="note-label">// why HKDF?</div>
+      <h3>Why not just use the secrets as keys directly?</h3>
+      <p>
+        A shared secret out of ECDH or ML-KEM is uniformly random bytes
+        — but only "uniform" in a specific cryptographic sense. The output
+        of <code>x·y·G</code> on a curve isn't pure randomness; it's a curve
+        point with structure. The output of ML-KEM has a specific
+        distribution. Using these directly as AES keys would be <em>fine</em>
+        in most cases but not always — and certainly not when you have
+        <em class="h">two different shared secrets</em> from different schemes
+        that you need to combine.
+      </p>
+      <p>
+        HKDF normalizes everything. It takes the concatenation
+        <code>ECDH_shared || KEM_shared</code>, hashes it through HMAC,
+        and produces a uniformly-random 32-byte key with proper randomness
+        properties — even if one of the inputs turns out to have hidden
+        structure. The salt and info parameters bind the key to the protocol
+        context, preventing cross-protocol reuse.
+      </p>
+      <p>
+        For TLS 1.3 specifically, the key schedule in
+        <a href="https://datatracker.ietf.org/doc/html/rfc8446#section-7.1" target="_blank" rel="noopener">RFC 8446 §7.1</a>
+        already uses HKDF at every transition. Hybrid PQ KEX simply substitutes
+        the concatenated secret in place of the classical-only secret at the
+        first step.
+      </p>
+    </div>
+  </section>
+
+  <!-- ============ /05 WIRE FORMAT + DEPLOYMENT ============ -->
+  <section>
+    <div class="section-head">
+      <span class="section-num">/05</span>
+      <h2 class="section-title">wire format and deployment</h2>
+    </div>
+
+    <div class="primer-essay" style="margin-bottom: 28px;">
+      <p>
+        The X25519MLKEM768 codepoint (<code>0x11ec</code>) is a single
+        TLS 1.3 NamedGroup that the client offers in <code>supported_groups</code>
+        and supplies a key share for in <code>key_share</code>. The wire
+        format concatenates the post-quantum key first, then the classical
+        public key — a deliberate ordering chosen so that PQ migration is
+        easy to track in packet captures.
+      </p>
+    </div>
+
+    <div class="wire-format">
+      <div class="wire-format-title">// ClientHello.key_share for X25519MLKEM768</div>
+      <table>
+        <thead><tr><th>field</th><th>contents</th><th>size</th></tr></thead>
+        <tbody>
+          <tr><td>NamedGroup</td><td>0x11ec — X25519MLKEM768</td><td class="size">2 B</td></tr>
+          <tr><td>key_exchange.length</td><td>1216</td><td class="size">2 B</td></tr>
+          <tr><td>ML-KEM-768 public key</td><td>1184 bytes of polynomial-encoded lattice data</td><td class="size">1184 B</td></tr>
+          <tr><td>X25519 public key</td><td>32 bytes — compressed Montgomery x-coordinate</td><td class="size">32 B</td></tr>
+          <tr><td><strong>total</strong></td><td>—</td><td class="size"><strong>1220 B</strong></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="wire-format">
+      <div class="wire-format-title">// ServerHello.key_share for X25519MLKEM768</div>
+      <table>
+        <thead><tr><th>field</th><th>contents</th><th>size</th></tr></thead>
+        <tbody>
+          <tr><td>NamedGroup</td><td>0x11ec — X25519MLKEM768</td><td class="size">2 B</td></tr>
+          <tr><td>key_exchange.length</td><td>1120</td><td class="size">2 B</td></tr>
+          <tr><td>ML-KEM-768 ciphertext</td><td>1088 bytes — the encapsulation</td><td class="size">1088 B</td></tr>
+          <tr><td>X25519 public key</td><td>32 bytes — server's ephemeral public point</td><td class="size">32 B</td></tr>
+          <tr><td><strong>total</strong></td><td>—</td><td class="size"><strong>1124 B</strong></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="primer-essay" style="margin-bottom: 28px;">
+      <p>
+        Compared to plain X25519 (each side's key_share is 32 bytes), hybrid
+        adds about <code>2.3 KB</code> per handshake. On a slow connection
+        that's an extra round-trip's worth of bytes, but TLS 1.3 sends
+        ClientHello and ServerHello in the first packet anyway. In
+        practice, the extra latency is unmeasurable for most users.
+      </p>
+    </div>
+
+    <div class="timeline-card">
+      <div class="tc-label">// X25519+ML-KEM-768 deployment timeline</div>
+      <div class="tc-row">
+        <div class="tc-year">2022</div>
+        <div class="tc-event">NIST selects Kyber as one of four post-quantum standards. Cloudflare announces <code>X25519Kyber768Draft00</code> codepoint experimental support.</div>
+      </div>
+      <div class="tc-row">
+        <div class="tc-year">2023</div>
+        <div class="tc-event">Chrome 124 enables <code>X25519Kyber768Draft00</code> by default for compatible servers. Cloudflare reports ~3% of TLS handshakes go post-quantum by end of year.</div>
+      </div>
+      <div class="tc-row">
+        <div class="tc-year">2024</div>
+        <div class="tc-event">FIPS 203 published; Kyber renamed to ML-KEM. New codepoint <code>X25519MLKEM768</code> (<code>0x11ec</code>) standardized in <a href="https://datatracker.ietf.org/doc/draft-kwiatkowski-tls-ecdhe-mlkem/" target="_blank" rel="noopener">draft-kwiatkowski-tls-ecdhe-mlkem</a>. Migration from draft codepoint underway.</div>
+      </div>
+      <div class="tc-row">
+        <div class="tc-year">2025</div>
+        <div class="tc-event">Apple iMessage PQ3 ships. OpenSSH 9.9 makes <code>sntrup761x25519</code> default; ML-KEM hybrid follows. Signal Protocol moves to PQXDH (X25519 + ML-KEM-1024). Chrome, Firefox, Safari all ship X25519MLKEM768.</div>
+      </div>
+      <div class="tc-row">
+        <div class="tc-year">2026</div>
+        <div class="tc-event">Estimated >40% of TLS 1.3 handshakes on the public web use X25519MLKEM768. AWS, Google Cloud, Cloudflare, Fastly all default to hybrid. Common Linux distributions enable by default in OpenSSH and OpenSSL.</div>
+      </div>
+      <div class="tc-row">
+        <div class="tc-year">2033</div>
+        <div class="tc-event"><strong style="color:var(--hybrid);">CNSA 2.0 deadline</strong> — U.S. national security systems must use ML-KEM-1024 (not the -768 variant), and CNSA 2.0 specifies <strong>ML-KEM only, no hybrid</strong>: classical and PQ side-by-side is overkill for NSS, where the threat model assumes a CRQC by then.</div>
+      </div>
+    </div>
+
+    <div class="note">
+      <div class="note-label">// hybrid vs. pure-PQ — when each makes sense</div>
+      <h3>Two camps, two threat models</h3>
+      <p>
+        <strong>General-purpose TLS</strong> — public web, e-commerce, messaging
+        — uses hybrid because the cost of an undiscovered ML-KEM flaw is
+        catastrophic at scale. Adding 1.2 KB to a handshake to keep X25519
+        as a safety net is an obvious trade.
+      </p>
+      <p>
+        <strong>U.S. national security systems</strong> under <em class="h">CNSA 2.0</em> are
+        moving to <strong>pure ML-KEM-1024</strong> with no classical fallback.
+        The threat model assumes a quantum-capable adversary by 2033;
+        keeping a classical algorithm in the chain just means there's an
+        algorithm still vulnerable to that adversary in your system. Cleaner
+        to drop it.
+      </p>
+      <p>
+        Both positions are coherent. The choice is about which of two failure
+        modes you're more worried about — undiscovered PQ flaws (favor hybrid)
+        or maintaining a known-broken algorithm in the protocol (favor pure
+        PQ). Most of the internet falls in the first camp; the U.S. government
+        falls in the second.
+      </p>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <div>the <span class="silent" style="text-decoration: line-through; color: var(--muted);">q</span> is silent · open source</div>
+  <div>
+    <a href="/">home</a> ·
+    <a href="/guides/">guides</a> ·
+    <a href="https://github.com/harpoonsecurity" target="_blank" rel="noopener">github</a>
+  </div>
+</footer>
+
+<script>
+"use strict";
+
+/* ============================================================
+   TOY ECDH on y² = x³ + 2x + 2 mod 17, G = (5, 1), order 19
+   ============================================================ */
+
+const CURVE = { a: 2n, b: 2n, p: 17n, G: { x: 5n, y: 1n }, order: 19n };
+
+function ecMod(x) { const p = CURVE.p; return ((x % p) + p) % p; }
+function bigGcd(a, b) { a = a < 0n ? -a : a; b = b < 0n ? -b : b; while (b) { [a, b] = [b, a % b]; } return a; }
+function extGcd(a, b) {
+  let [or, r] = [a, b], [os, s] = [1n, 0n], [ot, t] = [0n, 1n];
+  while (r) { const q = or / r; [or, r] = [r, or - q*r]; [os, s] = [s, os - q*s]; [ot, t] = [t, ot - q*t]; }
+  return { g: or, s: os, t: ot };
+}
+function modInv(a, m) { const r = extGcd(((a % m) + m) % m, m); if (r.g !== 1n) return null; return ((r.s % m) + m) % m; }
+
+function ecAdd(P, Q) {
+  if (P === null) return Q;
+  if (Q === null) return P;
+  if (P.x === Q.x && ecMod(P.y + Q.y) === 0n) return null;
+  let lambda;
+  if (P.x === Q.x && P.y === Q.y) {
+    const num = ecMod(3n * P.x * P.x + CURVE.a);
+    const den = modInv(ecMod(2n * P.y), CURVE.p);
+    lambda = ecMod(num * den);
+  } else {
+    const num = ecMod(Q.y - P.y);
+    const den = modInv(ecMod(Q.x - P.x), CURVE.p);
+    lambda = ecMod(num * den);
+  }
+  const xR = ecMod(lambda * lambda - P.x - Q.x);
+  const yR = ecMod(lambda * (P.x - xR) - P.y);
+  return { x: xR, y: yR };
+}
+
+function ecMul(k, P) {
+  let R = null, Q = { ...P };
+  while (k > 0n) {
+    if (k & 1n) R = ecAdd(R, Q);
+    k >>= 1n;
+    if (k > 0n) Q = ecAdd(Q, Q);
+  }
+  return R;
+}
+
+function ptStr(P) { return P === null ? '𝒪' : `(${P.x}, ${P.y})`; }
+
+/* ============================================================
+   TOY KEM (Regev-style) — n=4, q=17
+   ============================================================ */
+
+const Q = 17, N = 4, M_SAMPLES = 4, HALFQ = Math.floor(Q / 2);
+function modQ(x) { return ((x % Q) + Q) % Q; }
+function randInt(lo, hi) { return lo + Math.floor(Math.random() * (hi - lo + 1)); }
+function randVec(n, lo, hi) { const v = []; for (let i = 0; i < n; i++) v.push(randInt(lo, hi)); return v; }
+function randMat(r, c, lo, hi) { const M = []; for (let i = 0; i < r; i++) M.push(randVec(c, lo, hi)); return M; }
+function matVec(A, x) { return A.map(row => { let s = 0; for (let i = 0; i < row.length; i++) s = modQ(s + row[i]*x[i]); return s; }); }
+function vecAdd(a, b) { return a.map((x, i) => modQ(x + b[i])); }
+
+function kemKeygen() {
+  const A = randMat(M_SAMPLES, N, 0, Q - 1);
+  const s = randVec(N, 0, 3);
+  const e = randVec(M_SAMPLES, -1, 1);
+  const b = vecAdd(matVec(A, s), e.map(modQ));
+  return { pk: { A, b }, sk: s, e };
+}
+
+function kemEncaps(pk) {
+  // Server picks random bit m as the "shared secret"
+  const m = Math.random() < 0.5 ? 0 : 1;
+  const r = randVec(M_SAMPLES, 0, 1);
+  const u = [];
+  for (let c = 0; c < N; c++) {
+    let s = 0;
+    for (let row = 0; row < M_SAMPLES; row++) s = modQ(s + r[row] * pk.A[row][c]);
+    u.push(s);
+  }
+  let v = 0;
+  for (let i = 0; i < M_SAMPLES; i++) v = modQ(v + r[i] * pk.b[i]);
+  v = modQ(v + HALFQ * m);
+  return { ct: { u, v }, sharedKem: m, r };
+}
+
+function kemDecaps(ct, sk) {
+  let usDot = 0;
+  for (let i = 0; i < N; i++) usDot = modQ(usDot + ct.u[i] * sk[i]);
+  const dec = modQ(ct.v - usDot);
+  const distTo0 = Math.min(dec, Q - dec);
+  const distHalf = Math.abs(dec - HALFQ);
+  return distTo0 < distHalf ? 0 : 1;
+}
+
+/* ============================================================
+   HKDF via Web Crypto
+   ============================================================ */
+
+const enc = new TextEncoder();
+
+function hexToBytes(hex) {
+  const clean = (hex || '').replace(/[\s:_-]/g, '');
+  if (!/^[0-9a-fA-F]*$/.test(clean) || clean.length % 2 !== 0) return null;
+  const out = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(clean.substr(i*2, 2), 16);
+  return out;
+}
+function bytesToHex(bytes) {
+  return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+function bytesToHexSpaced(bytes) {
+  return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join(' ');
+}
+
+async function hkdfDerive(ikmBytes, saltBytes, infoBytes, lenBytes) {
+  if (ikmBytes.length === 0) ikmBytes = new Uint8Array(1); // HKDF allows empty IKM but Web Crypto often rejects
+  const key = await crypto.subtle.importKey('raw', ikmBytes, 'HKDF', false, ['deriveBits']);
+  const out = await crypto.subtle.deriveBits(
+    { name: 'HKDF', hash: 'SHA-256', salt: saltBytes, info: infoBytes },
+    key,
+    lenBytes * 8
+  );
+  return new Uint8Array(out);
+}
+
+/* ============================================================
+   HANDSHAKE STATE & STEP MACHINE
+   ============================================================ */
+
+let HS = null;
+
+function freshHandshake() {
+  // Client side: ECDH scalar a_X, ML-KEM keypair
+  const a_X = BigInt(randInt(2, 18));
+  const A_X = ecMul(a_X, CURVE.G);
+
+  // Server side: ECDH scalar b_X
+  const b_X = BigInt(randInt(2, 18));
+  const B_X = ecMul(b_X, CURVE.G);
+
+  // ECDH shared (symmetric across both sides)
+  const sharedECDH = ecMul(b_X, A_X); // server side: b_X · A_X
+  const sharedECDHClient = ecMul(a_X, B_X); // client side: a_X · B_X (same x)
+
+  // Retry KEM keygen+encaps until decryption is successful.
+  // Toy params have a ~0.05% failure rate (noise overflow); real ML-KEM-768 < 2^-139.
+  let kemKp, enc_, sharedKemServer, sharedKemClient;
+  do {
+    kemKp = kemKeygen();
+    enc_ = kemEncaps(kemKp.pk);
+    sharedKemServer = enc_.sharedKem;
+    sharedKemClient = kemDecaps(enc_.ct, kemKp.sk);
+  } while (sharedKemClient !== sharedKemServer);
+
+  return {
+    cursor: 0,
+    client: {
+      a_X, A_X,
+      kem_pk: kemKp.pk, kem_sk: kemKp.sk, kem_e: kemKp.e,
+      sharedECDH: null, sharedKem: null, finalKey: null
+    },
+    server: {
+      b_X: null, B_X: null,
+      sharedECDH: null, sharedKem: null,
+      r: null, ct: null,
+      finalKey: null
+    },
+    // pre-computed values to reveal as steps proceed
+    _server: {
+      b_X, B_X,
+      sharedECDH,
+      r: enc_.r, ct: enc_.ct,
+      sharedKem: sharedKemServer
+    },
+    _sharedECDHClient: sharedECDHClient,
+    _sharedKemClient: sharedKemClient,
+    wire: [],
+    _kdfPending: false
+  };
+}
+
+const STEPS = [
+  {
+    title: 'Idle — press Next to begin',
+    note: {
+      title: 'The handshake before it starts',
+      body: `<p>Both sides have agreed on the protocol parameters: the elliptic curve <code>y² = x³ + 2x + 2 (mod 17)</code> with generator <code>G = (5, 1)</code>, and the LWE parameters <code>n = 4, q = 17</code> for the toy KEM.</p>
+        <p>Press <strong>Next</strong> to walk through the six messages of the X25519MLKEM768 handshake. Each step shows what one side computes and what gets added to the wire.</p>`
+    }
+  },
+  {
+    title: 'Step 1 — Client generates two keypairs',
+    party: 'client',
+    apply(hs) {
+      // Reveal client.a_X, A_X, kem_pk, kem_sk
+    },
+    note: {
+      title: 'Both halves, generated together',
+      body: `<p>The client generates its <strong>X25519 keypair</strong> (private scalar <code>a_X</code>, public point <code>A_X = a_X · G</code>) and its <strong>ML-KEM keypair</strong> (secret vector <code>s</code>, public matrix <code>A</code> and noisy product <code>b = A·s + e</code>).</p>
+        <p>Both keypairs are <em class="h">ephemeral</em> — generated fresh for this handshake and discarded immediately after. That's what gives TLS 1.3 forward secrecy: even if the client's long-term identity key leaks tomorrow, today's session secret is unrecoverable.</p>
+        <p>Real X25519 produces a 32-byte public key. Real ML-KEM-768 produces an 1184-byte public key. The combined client offering — what we'll see go on the wire next — is 1216 bytes total.</p>`
+    }
+  },
+  {
+    title: 'Step 2 — Client → Server: combined key share',
+    party: 'client',
+    wire: 'c2s',
+    apply(hs) {
+      hs.wire.push({
+        dir: 'c2s',
+        title: 'ClientHello.key_share[X25519MLKEM768]',
+        items: [
+          ['ML-KEM public', `(A, b)`],
+          ['X25519 public', null /* filled at render time */]
+        ]
+      });
+    },
+    note: {
+      title: 'The ClientHello goes out',
+      body: `<p>The client sends its key share to the server. In real TLS this rides inside a ClientHello extension under the named group <code>0x11ec</code> (X25519MLKEM768). The wire layout puts the post-quantum public key first, then the X25519 public key.</p>
+        <p>Anyone passively observing — and we should always assume <em>someone</em> is passively observing — sees both public keys. Neither one alone gives away any secrets: <code>A_X = a_X · G</code> reveals nothing about <code>a_X</code> by the discrete-log assumption, and <code>(A, b)</code> reveals nothing about <code>s</code> by the LWE assumption.</p>
+        <p>An eavesdropper recording these bytes today, and breaking ECDH in 2035 with a quantum computer, would still have to break the (recorded) ML-KEM ciphertext separately to recover the shared secret. That's the harvest-now-decrypt-later defense.</p>`
+    }
+  },
+  {
+    title: 'Step 3 — Server: ECDH keypair + KEM encapsulate',
+    party: 'server',
+    apply(hs) {
+      // Reveal server.b_X, B_X, sharedECDH, ct, sharedKem
+      hs.server.b_X = hs._server.b_X;
+      hs.server.B_X = hs._server.B_X;
+      hs.server.sharedECDH = hs._server.sharedECDH;
+      hs.server.r = hs._server.r;
+      hs.server.ct = hs._server.ct;
+      hs.server.sharedKem = hs._server.sharedKem;
+    },
+    note: {
+      title: 'Server runs both halves at once',
+      body: `<p>The server picks its own ephemeral X25519 scalar <code>b_X</code>, computes <code>B_X = b_X · G</code>, and computes the ECDH shared secret <code>b_X · A_X</code> right there. (Symmetry of scalar multiplication: <code>b_X · A_X = b_X · a_X · G = a_X · b_X · G = a_X · B_X</code> — both sides will arrive at the same point.)</p>
+        <p>For the post-quantum half, the server runs <em class="h">ML-KEM Encaps</em> against the client's public key. Internally that picks a fresh random vector <code>r</code> and produces:</p>
+        <ul style="margin:10px 0 10px 20px; line-height:1.6;">
+          <li>a ciphertext <code>(u, v)</code> the server will send back, and</li>
+          <li>a 32-byte shared secret only the server (and, after decap, the client) can derive.</li>
+        </ul>
+        <p>Real ML-KEM-768 generates the shared secret by hashing the random message that was encapsulated; our toy just uses the encapsulated bit directly.</p>`
+    }
+  },
+  {
+    title: 'Step 4 — Server → Client: ciphertext + server public',
+    party: 'server',
+    wire: 's2c',
+    apply(hs) {
+      hs.wire.push({
+        dir: 's2c',
+        title: 'ServerHello.key_share[X25519MLKEM768]',
+        items: [
+          ['ML-KEM ciphertext', null],
+          ['X25519 public', null]
+        ]
+      });
+    },
+    note: {
+      title: 'ServerHello completes the round-trip',
+      body: `<p>The server replies with its own key share: the ML-KEM ciphertext (1088 bytes in real ML-KEM-768) and its X25519 public point (32 bytes). Same wire ordering as the ClientHello — PQ first, classical second.</p>
+        <p>This is the only one-and-a-half round-trips needed. After this exchange, both sides have everything they need to compute the same shared secret.</p>
+        <p>Notice the asymmetry: the client publishes a KEM <em>public key</em>, and the server publishes a KEM <em>ciphertext</em>. That's because ML-KEM is a Key Encapsulation Mechanism, not a Diffie-Hellman scheme — the server "encrypts" a fresh random secret to the client's public key.</p>`
+    }
+  },
+  {
+    title: 'Step 5 — Client decapsulates KEM ct, computes ECDH',
+    party: 'client',
+    apply(hs) {
+      hs.client.sharedECDH = hs._sharedECDHClient;
+      hs.client.sharedKem = hs._sharedKemClient;
+    },
+    note: {
+      title: 'Both sides arrive at the same secrets',
+      body: `<p>The client receives <code>(B_X, ct)</code> and:</p>
+        <ul style="margin:10px 0 10px 20px; line-height:1.6;">
+          <li>computes <code>a_X · B_X</code> for the ECDH shared secret — same value the server got from <code>b_X · A_X</code>;</li>
+          <li>runs <em class="h">ML-KEM Decaps</em> using its private key <code>s</code> to recover the same KEM shared secret the server picked.</li>
+        </ul>
+        <p>Decap math: compute <code>v − u·s mod q</code>, round to nearest of {0, q/2}. The noise from <code>r·e</code> is small enough that rounding succeeds (in real ML-KEM-768 the failure probability is below 2<sup>−139</sup>; in our toy it succeeds reliably for the parameter sizes we picked).</p>
+        <p>Both sides now have:</p>
+        <ul style="margin:10px 0 0 20px; line-height:1.6;">
+          <li>The same <code>ECDH_shared</code> — a curve point.</li>
+          <li>The same <code>KEM_shared</code> — a small bit (or 32 bytes in real ML-KEM).</li>
+        </ul>`
+    }
+  },
+  {
+    title: 'Step 6 — Both: HKDF combine into the session key',
+    party: 'both',
+    async apply(hs) {
+      // Compute HKDF result for both sides; same input, same output.
+      const ikmBytes = handshakeIKM(hs);
+      const saltBytes = enc.encode('X25519MLKEM768');
+      const infoBytes = enc.encode('tls13 hybrid_secret');
+      hs._kdfPending = true;
+      try {
+        const out = await hkdfDerive(ikmBytes, saltBytes, infoBytes, 32);
+        hs.client.finalKey = out;
+        hs.server.finalKey = out;
+      } finally {
+        hs._kdfPending = false;
+      }
+    },
+    note: {
+      title: 'One key for the rest of the session',
+      body: `<p>The two shared secrets are concatenated and fed through HKDF-SHA-256. The output is a single 32-byte key that drives AES-256-GCM (or ChaCha20-Poly1305) for the rest of the connection.</p>
+        <p>Why HKDF and not just XOR or concatenation alone? Because the structure of an ECDH curve point and the structure of an ML-KEM shared secret aren't the same kind of "uniformly random." HMAC-SHA-256 inside HKDF normalizes both into pure random bytes, and the salt and info parameters bind the key to this specific protocol context (so the same secrets used in a different protocol couldn't accidentally produce the same key).</p>
+        <p>Real TLS 1.3 plugs the concatenated <code>(ECDH_shared || KEM_shared)</code> into its existing key schedule, which already uses HKDF at every transition. The hybrid migration is a one-line change to the TLS implementation.</p>`
+    }
+  }
+];
+
+function handshakeIKM(hs) {
+  // Concatenate ECDH shared (toy: 2 bytes for x, y) || KEM shared (1 byte: bit)
+  const ecdh = hs.client.sharedECDH || { x: 0n, y: 0n };
+  const kem = hs.client.sharedKem == null ? 0 : hs.client.sharedKem;
+  return new Uint8Array([Number(ecdh.x), Number(ecdh.y), kem]);
+}
+
+function buildClientHtml(hs, cursor) {
+  const c = hs.client;
+  let lines = '';
+  if (cursor < 1) return `<div class="pc-line" style="color:var(--muted); font-style:italic;">— not started —</div>`;
+  lines += `<div class="pc-line ${cursor===1?'fresh':''} private"><span class="pcl">private a_X</span>${c.a_X}</div>`;
+  lines += `<div class="pc-line ${cursor===1?'fresh':''}"><span class="pcl">public A_X = a_X · G</span>${ptStr(c.A_X)}</div>`;
+  lines += `<div class="pc-line ${cursor===1?'fresh':''} private"><span class="pcl">private s (KEM)</span>[${c.kem_sk.join(', ')}]</div>`;
+  lines += `<div class="pc-line ${cursor===1?'fresh':''}"><span class="pcl">public (A, b) (KEM)</span>A: ${matCompact(c.kem_pk.A)}<br>b: [${c.kem_pk.b.join(', ')}]</div>`;
+  if (cursor >= 5) {
+    lines += `<div class="pc-line ${cursor===5?'fresh':''} shared"><span class="pcl">ECDH shared = a_X · B_X</span>${ptStr(c.sharedECDH)}</div>`;
+    lines += `<div class="pc-line ${cursor===5?'fresh':''} shared"><span class="pcl">KEM shared (decap)</span>${c.sharedKem}</div>`;
+  }
+  if (cursor >= 6 && c.finalKey) {
+    lines += `<div class="pc-line fresh" style="background:var(--ink); color:var(--paper);"><span class="pcl" style="color:var(--accent);">final session key (HKDF)</span>${bytesToHex(c.finalKey)}</div>`;
+  }
+  return lines;
+}
+
+function buildServerHtml(hs, cursor) {
+  const s = hs.server;
+  let lines = '';
+  if (cursor < 3) return `<div class="pc-line" style="color:var(--muted); font-style:italic;">— waiting for client —</div>`;
+  lines += `<div class="pc-line ${cursor===3?'fresh':''} private"><span class="pcl">private b_X</span>${s.b_X}</div>`;
+  lines += `<div class="pc-line ${cursor===3?'fresh':''}"><span class="pcl">public B_X = b_X · G</span>${ptStr(s.B_X)}</div>`;
+  lines += `<div class="pc-line ${cursor===3?'fresh':''} private"><span class="pcl">KEM encaps random r</span>[${s.r.join(', ')}]</div>`;
+  lines += `<div class="pc-line ${cursor===3?'fresh':''}"><span class="pcl">KEM ciphertext (u, v)</span>u: [${s.ct.u.join(', ')}]<br>v: ${s.ct.v}</div>`;
+  lines += `<div class="pc-line ${cursor===3?'fresh':''} shared"><span class="pcl">ECDH shared = b_X · A_X</span>${ptStr(s.sharedECDH)}</div>`;
+  lines += `<div class="pc-line ${cursor===3?'fresh':''} shared"><span class="pcl">KEM shared (encaps)</span>${s.sharedKem}</div>`;
+  if (cursor >= 6 && s.finalKey) {
+    lines += `<div class="pc-line fresh" style="background:var(--ink); color:var(--paper);"><span class="pcl" style="color:var(--accent);">final session key (HKDF)</span>${bytesToHex(s.finalKey)}</div>`;
+  }
+  return lines;
+}
+
+function matCompact(M) {
+  return M.map(row => `[${row.join(',')}]`).join(' ');
+}
+
+function buildWireHtml(hs, cursor) {
+  if (hs.wire.length === 0) {
+    return `<div class="wc-empty">— silence —</div>`;
+  }
+  let html = '';
+  hs.wire.forEach((msg, i) => {
+    const isFresh = i === hs.wire.length - 1 && (cursor === 2 || cursor === 4);
+    const arrowClass = msg.dir === 'c2s' ? 'c2s' : 's2c';
+    html += `<div class="wc-msg ${arrowClass} ${isFresh?'fresh':''}">`;
+    html += `<span class="arrow ${arrowClass}"></span>`;
+    html += `<span class="wmlbl">${msg.title}</span>`;
+    if (msg.dir === 'c2s' && cursor >= 2) {
+      html += `<div style="margin-top:6px;"><span class="wmlbl">ML-KEM public key</span>A: ${matCompact(hs.client.kem_pk.A)}<br>b: [${hs.client.kem_pk.b.join(', ')}]</div>`;
+      html += `<div style="margin-top:6px;"><span class="wmlbl">X25519 public</span>${ptStr(hs.client.A_X)}</div>`;
+      html += `<div style="margin-top:6px; color:var(--muted); font-size:10px;">(real X25519MLKEM768: 1216 B = 1184 + 32)</div>`;
+    } else if (msg.dir === 's2c' && cursor >= 4) {
+      html += `<div style="margin-top:6px;"><span class="wmlbl">ML-KEM ciphertext (u, v)</span>u: [${hs.server.ct.u.join(', ')}]<br>v: ${hs.server.ct.v}</div>`;
+      html += `<div style="margin-top:6px;"><span class="wmlbl">X25519 public</span>${ptStr(hs.server.B_X)}</div>`;
+      html += `<div style="margin-top:6px; color:var(--muted); font-size:10px;">(real X25519MLKEM768: 1120 B = 1088 + 32)</div>`;
+    }
+    html += `</div>`;
+  });
+  return html;
+}
+
+async function applyStepUpTo(targetCursor) {
+  // Reset and replay
+  HS.cursor = 0;
+  HS.wire = [];
+  HS.client.sharedECDH = null; HS.client.sharedKem = null; HS.client.finalKey = null;
+  HS.server.b_X = null; HS.server.B_X = null;
+  HS.server.sharedECDH = null; HS.server.sharedKem = null;
+  HS.server.r = null; HS.server.ct = null; HS.server.finalKey = null;
+  for (let i = 1; i <= targetCursor; i++) {
+    if (STEPS[i].apply) {
+      const result = STEPS[i].apply(HS);
+      if (result && typeof result.then === 'function') await result;
+    }
+    HS.cursor = i;
+  }
+  await renderHandshake();
+}
+
+async function renderHandshake() {
+  const step = STEPS[HS.cursor];
+  document.getElementById('hs-step-counter').textContent = `Step ${HS.cursor} of ${STEPS.length - 1}`;
+  document.getElementById('hs-step-title').textContent = step.title;
+  document.getElementById('hs-counter').textContent = `step ${HS.cursor} of ${STEPS.length - 1}`;
+  document.getElementById('hs-note-title').textContent = step.note.title;
+  document.getElementById('hs-note-body').innerHTML = step.note.body;
+  document.getElementById('client-state').innerHTML = buildClientHtml(HS, HS.cursor);
+  document.getElementById('server-state').innerHTML = buildServerHtml(HS, HS.cursor);
+  document.getElementById('wire-state').innerHTML = buildWireHtml(HS, HS.cursor);
+
+  document.getElementById('client-card').classList.toggle('active', step.party === 'client' || step.party === 'both');
+  document.getElementById('server-card').classList.toggle('active', step.party === 'server' || step.party === 'both');
+
+  document.getElementById('hs-prev').disabled = HS.cursor === 0;
+  document.getElementById('hs-next').disabled = HS.cursor >= STEPS.length - 1;
+  document.getElementById('hs-end').disabled = HS.cursor >= STEPS.length - 1;
+}
+
+function setupHandshake() {
+  document.getElementById('hs-next').addEventListener('click', async () => {
+    if (HS.cursor < STEPS.length - 1) {
+      const nextStep = STEPS[HS.cursor + 1];
+      if (nextStep.apply) {
+        const r = nextStep.apply(HS);
+        if (r && typeof r.then === 'function') await r;
+      }
+      HS.cursor++;
+      await renderHandshake();
+    }
+  });
+  document.getElementById('hs-prev').addEventListener('click', async () => {
+    if (HS.cursor > 0) await applyStepUpTo(HS.cursor - 1);
+  });
+  document.getElementById('hs-end').addEventListener('click', async () => {
+    await applyStepUpTo(STEPS.length - 1);
+  });
+  document.getElementById('hs-reset').addEventListener('click', async () => {
+    await applyStepUpTo(0);
+  });
+  document.getElementById('hs-randomize').addEventListener('click', async () => {
+    HS = freshHandshake();
+    await renderHandshake();
+  });
+}
+
+/* ============================================================
+   HKDF PLAYGROUND
+   ============================================================ */
+
+async function hkdfRun() {
+  const ikm = hexToBytes(document.getElementById('hkdf-ikm').value);
+  if (ikm === null) { document.getElementById('hkdf-out').textContent = 'invalid hex in IKM'; return; }
+  const salt = enc.encode(document.getElementById('hkdf-salt').value);
+  const info = enc.encode(document.getElementById('hkdf-info').value);
+  let len = parseInt(document.getElementById('hkdf-len').value, 10);
+  if (!Number.isFinite(len) || len < 1) len = 32;
+  if (len > 64) len = 64;
+  try {
+    const out = await hkdfDerive(ikm, salt, info, len);
+    document.getElementById('hkdf-out').textContent = bytesToHexSpaced(out);
+  } catch (e) {
+    document.getElementById('hkdf-out').textContent = `error: ${e.message}`;
+  }
+}
+
+function hkdfLoadFromHandshake() {
+  if (!HS || HS.cursor < 5) {
+    document.getElementById('hkdf-out').textContent = 'finish the handshake above first (at least to step 5)';
+    return;
+  }
+  const ikm = handshakeIKM(HS);
+  document.getElementById('hkdf-ikm').value = bytesToHex(ikm);
+  document.getElementById('hkdf-salt').value = 'X25519MLKEM768';
+  document.getElementById('hkdf-info').value = 'tls13 hybrid_secret';
+  document.getElementById('hkdf-len').value = 32;
+  hkdfRun();
+}
+
+function setupHkdf() {
+  document.getElementById('hkdf-derive').addEventListener('click', hkdfRun);
+  document.getElementById('hkdf-load-handshake').addEventListener('click', hkdfLoadFromHandshake);
+  // Pre-fill IKM with a sensible demo
+  document.getElementById('hkdf-ikm').value = '06030001020304050607';
+}
+
+/* ============================================================
+   BOOT
+   ============================================================ */
+
+document.addEventListener('DOMContentLoaded', async () => {
+  HS = freshHandshake();
+  setupHandshake();
+  setupHkdf();
+  await renderHandshake();
+});
+</script>
+
+</body>
+</html>
